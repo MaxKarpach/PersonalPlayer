@@ -21,6 +21,12 @@ type Track struct {
 	Title  string `json:"title"`
 }
 
+type Playlist struct {
+	ID     int    `json:"id"`
+	UserID int    `json:"user_id"`
+	Title  string `json:"title"`
+}
+
 func main() {
 	port := os.Getenv("PORT")
 	if port == "" {
@@ -28,9 +34,10 @@ func main() {
 	}
 
 	var (
-		users  []User
-		tracks []Track
-		mu     sync.Mutex
+		users     []User
+		tracks    []Track
+		playlists []Playlist
+		mu        sync.Mutex
 	)
 
 	mux := http.NewServeMux()
@@ -116,6 +123,65 @@ func main() {
 
 		writeJSON(w, http.StatusCreated, track)
 	})
+	mux.HandleFunc("POST /users/{userID}/playlists", func(w http.ResponseWriter, r *http.Request) {
+		userID, err := strconv.Atoi(r.PathValue("userID"))
+		if err != nil {
+			http.Error(w, "invalid user ID", http.StatusBadRequest)
+			return
+		}
+
+		var input struct {
+			Title string `json:"title"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			http.Error(w, "invalid JSON body", http.StatusBadRequest)
+			return
+		}
+		input.Title = strings.TrimSpace(input.Title)
+		if input.Title == "" {
+			http.Error(w, "title is required", http.StatusBadRequest)
+			return
+		}
+
+		mu.Lock()
+		if !userIDExists(users, userID) {
+			mu.Unlock()
+			http.Error(w, "user not found", http.StatusNotFound)
+			return
+		}
+		playlistID := rand.IntN(1_000_000)
+		for playlistIDExists(playlists, playlistID) {
+			playlistID = rand.IntN(1_000_000)
+		}
+		playlist := Playlist{ID: playlistID, UserID: userID, Title: input.Title}
+		playlists = append(playlists, playlist)
+		mu.Unlock()
+
+		writeJSON(w, http.StatusCreated, playlist)
+	})
+	mux.HandleFunc("GET /users/{userID}/playlists", func(w http.ResponseWriter, r *http.Request) {
+		userID, err := strconv.Atoi(r.PathValue("userID"))
+		if err != nil {
+			http.Error(w, "invalid user ID", http.StatusBadRequest)
+			return
+		}
+
+		mu.Lock()
+		if !userIDExists(users, userID) {
+			mu.Unlock()
+			http.Error(w, "user not found", http.StatusNotFound)
+			return
+		}
+		userPlaylists := make([]Playlist, 0)
+		for _, playlist := range playlists {
+			if playlist.UserID == userID {
+				userPlaylists = append(userPlaylists, playlist)
+			}
+		}
+		mu.Unlock()
+
+		writeJSON(w, http.StatusOK, userPlaylists)
+	})
 	mux.HandleFunc("GET /users/{userID}/tracks", func(w http.ResponseWriter, r *http.Request) {
 		userID, err := strconv.Atoi(r.PathValue("userID"))
 		if err != nil {
@@ -150,6 +216,15 @@ func main() {
 func userIDExists(users []User, id int) bool {
 	for _, user := range users {
 		if user.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+func playlistIDExists(playlists []Playlist, id int) bool {
+	for _, playlist := range playlists {
+		if playlist.ID == id {
 			return true
 		}
 	}
